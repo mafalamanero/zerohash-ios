@@ -188,7 +188,7 @@ class WebViewLoadingManager {
         startThreeStepAnimation()
 
         loadingContainerView.subviews.forEach { view in
-            if view is UIButton {
+            if view is UIButton, view !== closeButton {
                 view.removeFromSuperview()
             }
         }

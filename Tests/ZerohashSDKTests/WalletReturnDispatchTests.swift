@@ -58,22 +58,26 @@ final class WalletReturnDispatchTests: XCTestCase {
     func testSendsTheReturnOnlyWhileThePageIsAlive() {
         let handler = IntegrationsWebViewMessageHandler(jwt: "", theme: .light, appRedirectUrl: redirect, environment: .sandbox)
         let webView = WKWebView()
+        handler.webView = webView
 
         XCTAssertFalse(handler.sendWalletReturn(txId: "0x00"))
-        handler.webView(webView, didFinish: nil)
+        handler.handleMessage(type: "page-ready", jsonObject: [:], jsonString: "")
         XCTAssertTrue(handler.sendWalletReturn(txId: "0x00"))
         handler.webViewWebContentProcessDidTerminate(webView)
         XCTAssertFalse(handler.sendWalletReturn(txId: "0x00"))
-        handler.webView(webView, didFinish: nil)
+        handler.handleMessage(type: "page-ready", jsonObject: [:], jsonString: "")
         XCTAssertTrue(handler.sendWalletReturn(txId: "0x00"))
+        handler.webView(webView, didCommit: nil)
+        XCTAssertFalse(handler.sendWalletReturn(txId: "0x00"))
     }
 
     func testReportsAFailedExternalOpenOnlyWhileThePageIsAlive() {
         let handler = IntegrationsWebViewMessageHandler(jwt: "", theme: .light, appRedirectUrl: redirect, environment: .sandbox)
         let webView = WKWebView()
+        handler.webView = webView
 
         XCTAssertFalse(handler.sendExternalOpenFailed(scheme: "okxwallet"))
-        handler.webView(webView, didFinish: nil)
+        handler.handleMessage(type: "page-ready", jsonObject: [:], jsonString: "")
         XCTAssertTrue(handler.sendExternalOpenFailed(scheme: "okxwallet"))
         handler.webViewWebContentProcessDidTerminate(webView)
         XCTAssertFalse(handler.sendExternalOpenFailed(scheme: "okxwallet"))

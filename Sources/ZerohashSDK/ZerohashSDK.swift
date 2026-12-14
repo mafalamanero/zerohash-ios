@@ -151,5 +151,5 @@ extension ZerohashSDK {
 // MARK: - SDK Version
 
 extension ZerohashSDK {
-    public static let version: String = "1.6.0"
+    public static let version: String = "1.6.1"
 }

@@ -6,6 +6,9 @@ import WebKit
 protocol IntegrationsWebViewMessageHandlerDelegate: AnyObject {
     func messageHandlerDidReceiveContentReady(_ handler: IntegrationsWebViewMessageHandler)
     func messageHandler(
+        _ handler: IntegrationsWebViewMessageHandler, didReceiveContentTimeout data: [String: Any],
+        jsonString: String)
+    func messageHandler(
         _ handler: IntegrationsWebViewMessageHandler, didReceiveNavigate url: String, mobileTarget: String?)
     func messageHandlerDidReceiveClose(_ handler: IntegrationsWebViewMessageHandler)
     func messageHandlerDidReceiveDeposit(
@@ -48,7 +51,7 @@ protocol IntegrationsWebViewMessageHandlerDelegate: AnyObject {
 }
 
 /// Bridge contract matches the zerohash mobile web app:
-/// inbound (web→native) `page-ready`, `content-ready`, `navigate`, `close`,
+/// inbound (web→native) `page-ready`, `content-ready`, `content-timeout`, `navigate`, `close`,
 /// `error`, `event`, `deposit`, `deposit-status`, `crypto-deposit`,
 /// `crypto-withdrawal`, `fund-withdrawal`, `transaction-failed`;
 /// outbound (native→web) `jwt`, `config`.
@@ -59,9 +62,9 @@ class IntegrationsWebViewMessageHandler: NSObject, WKScriptMessageHandler, WKNav
     // MARK: - Properties
 
     weak var delegate: IntegrationsWebViewMessageHandlerDelegate?
-    private weak var webView: WKWebView?
+    weak var webView: WKWebView?
     // iOS kills the web content process under memory pressure; a message posted then is lost.
-    private var isContentProcessAlive = true
+    private var isPageReady = false
     private var jwt: String
     private let theme: Theme
     private let appRedirectUrl: URL?
@@ -214,7 +217,12 @@ class IntegrationsWebViewMessageHandler: NSObject, WKScriptMessageHandler, WKNav
 
     @discardableResult
     private func sendMessageToWeb(type: String, data: [String: Any]) -> Bool {
-        guard let webView = webView, isContentProcessAlive else { return false }
+        guard let webView = webView, isPageReady else {
+            Log.bridge.error(
+                "outbound \(type, privacy: .public) dropped: isWebViewMissing=\(self.webView == nil, privacy: .public) isPageReady=\(self.isPageReady, privacy: .public)"
+            )
+            return false
+        }
 
         do {
             let message: [String: Any] = ["type": type, "data": data]
@@ -235,15 +243,17 @@ class IntegrationsWebViewMessageHandler: NSObject, WKScriptMessageHandler, WKNav
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        isContentProcessAlive = false
+        isPageReady = false
         Log.error("[Bridge] Web content process terminated")
     }
 
     // MARK: - WKNavigationDelegate
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        isPageReady = false
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        isContentProcessAlive = true
-        self.webView = webView
         #if DEBUG
             print("[Bridge] Page finished loading: \(webView.url?.host ?? "nil")")
         #endif
@@ -377,9 +387,10 @@ class IntegrationsWebViewMessageHandler: NSObject, WKScriptMessageHandler, WKNav
     // MARK: - Private
 
     @MainActor
-    private func handleMessage(type: String, jsonObject: [String: Any], jsonString: String) {
+    func handleMessage(type: String, jsonObject: [String: Any], jsonString: String) {
         switch type {
         case "page-ready":
+            isPageReady = true
             // Config first: the web layer mounts the SDK on the JWT, and reads
             // appRedirectUrl only once, at mount.
             sendConfig()
@@ -387,6 +398,10 @@ class IntegrationsWebViewMessageHandler: NSObject, WKScriptMessageHandler, WKNav
 
         case "content-ready":
             delegate?.messageHandlerDidReceiveContentReady(self)
+
+        case "content-timeout":
+            let data = jsonObject.filter { $0.key != "type" }
+            delegate?.messageHandler(self, didReceiveContentTimeout: data, jsonString: jsonString)
 
         case "deposit":
             let data = jsonObject["data"] as? [String: Any] ?? [:]

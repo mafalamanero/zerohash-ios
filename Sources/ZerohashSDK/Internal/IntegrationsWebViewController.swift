@@ -284,6 +284,7 @@ class IntegrationsWebViewController: UIViewController,
         messageHandler.delegate = self
         userContentController.add(messageHandler, name: "NativeIOS")
 
+        messageHandler.webView = webView
         webView.navigationDelegate = messageHandler
         webView.uiDelegate = messageHandler
 
@@ -345,6 +346,15 @@ class IntegrationsWebViewController: UIViewController,
         // off `onEvent` before `onLoaded` existed.
         let event = GenericEvent(type: "APP_LOADED", data: [:])
         callbacks.onEvent?(event)
+    }
+
+    func messageHandler(
+        _ handler: IntegrationsWebViewMessageHandler,
+        didReceiveContentTimeout data: [String: Any],
+        jsonString: String
+    ) {
+        loadingManager.showError(in: traitCollection)
+        callbacks.onEvent?(GenericEvent(type: "content-timeout", data: data, jsonString: jsonString))
     }
 
     func messageHandler(

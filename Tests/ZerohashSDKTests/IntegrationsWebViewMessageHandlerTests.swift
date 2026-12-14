@@ -57,4 +57,44 @@ final class IntegrationsWebViewMessageHandlerTests: XCTestCase {
             IntegrationsWebViewMessageHandler.canOpenPopup(
                 sourceHost: "sdk-cdn.cert.zerohash.com", scheme: "javascript", in: .sandbox))
     }
+
+    func testPageReadySendsConfigBeforeJwt() {
+        let webView = RecordingWebView()
+        let handler = IntegrationsWebViewMessageHandler(
+            jwt: "a.b.c", theme: .light, appRedirectUrl: nil, environment: .sandbox)
+        handler.webView = webView
+
+        handler.handleMessage(type: "page-ready", jsonObject: ["type": "page-ready"], jsonString: "")
+
+        XCTAssertEqual(webView.sentMessageTypes, ["config", "jwt"])
+    }
+
+    func testPageReadyAfterTheContentProcessTerminatedSendsTheJwt() {
+        let webView = RecordingWebView()
+        let handler = IntegrationsWebViewMessageHandler(
+            jwt: "a.b.c", theme: .light, appRedirectUrl: nil, environment: .sandbox)
+        handler.webView = webView
+        handler.webViewWebContentProcessDidTerminate(webView)
+
+        handler.handleMessage(type: "page-ready", jsonObject: ["type": "page-ready"], jsonString: "")
+
+        XCTAssertEqual(webView.sentMessageTypes, ["config", "jwt"])
+    }
+}
+
+private final class RecordingWebView: WKWebView {
+    private(set) var sentMessageTypes: [String] = []
+
+    override func evaluateJavaScript(
+        _ javaScriptString: String,
+        completionHandler: (@MainActor @Sendable (Any?, (any Error)?) -> Void)? = nil
+    ) {
+        let prefix = "window.postMessage("
+        guard javaScriptString.hasPrefix(prefix) else { return }
+        let json = javaScriptString.dropFirst(prefix.count).dropLast(2)
+        let message = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        if let type = message?["type"] as? String {
+            sentMessageTypes.append(type)
+        }
+    }
 }
