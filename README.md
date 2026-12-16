@@ -56,7 +56,7 @@ Add ZerohashSDK as a dependency in your `Package.swift` file:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/zerohash-ext/zerohash-ios", .upToNextMinor(from: "1.6.1"))
+    .package(url: "https://github.com/zerohash-ext/zerohash-ios", .upToNextMinor(from: "1.6.2"))
 ]
 ```
 

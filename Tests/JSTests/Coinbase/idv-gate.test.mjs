@@ -36,7 +36,18 @@ test("a requirement we have not characterised is not relabelled as an identity p
   });
 
   assert.strictEqual(await gate.blockedReasonForAction("sends"), null);
-  assert.ok(breadcrumbs.some((b) => b.includes("other-requirement")));
+  assert.ok(breadcrumbs.some((b) => b.includes("sends:other-requirement:COMPONENT_EXPERIENCE_BLOCKING_MESSAGE")));
+});
+
+test("a requirement that is not IDV is read with its component ids, so the send entry can name it", async () => {
+  const { gate } = loadGate({
+    routes: { [VERIFY_AUTHORIZATION]: REGION_BLOCKED_ONLY }
+  });
+
+  const authorization = await gate.readAuthorization("sends");
+
+  assert.strictEqual(authorization.status, "other-requirement");
+  assert.deepStrictEqual([...authorization.componentIds], ["COMPONENT_EXPERIENCE_BLOCKING_MESSAGE"]);
 });
 
 test("the flow proceeds when the probe is unreadable", async () => {

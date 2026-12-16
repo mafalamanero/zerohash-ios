@@ -92,6 +92,11 @@
 
   var STEP_PREVIOUS_TRANSFER = '[data-testid="step-previousTransfer-active"]';
 
+  var STEP_DEVICE_MISMATCH = '[data-testid="step-deviceMismatch-active"]';
+  var STEP_RISK_OVERVIEW = '[data-testid="step-overview-active"]';
+  var RISK_CANCEL_TRANSFER = '[data-testid="risk-warning-v2-cancel-button"]';
+  var POLICY_RESTRICTION = '[data-testid^="policy-restriction-enforcer"]';
+
   var STEP_WBL_HOLD = '[data-testid="step-wblHoldStep-active"]';
 
   // Terminal "Transfer canceled" screen
@@ -181,6 +186,10 @@
     RISK_IDV_FAILED: RISK_IDV_FAILED,
     RISK_SCAM_INTRO: RISK_SCAM_INTRO,
     STEP_PREVIOUS_TRANSFER: STEP_PREVIOUS_TRANSFER,
+    STEP_DEVICE_MISMATCH: STEP_DEVICE_MISMATCH,
+    STEP_RISK_OVERVIEW: STEP_RISK_OVERVIEW,
+    RISK_CANCEL_TRANSFER: RISK_CANCEL_TRANSFER,
+    POLICY_RESTRICTION: POLICY_RESTRICTION,
     STEP_WBL_HOLD: STEP_WBL_HOLD,
     STEP_USER_CANCELLATION: STEP_USER_CANCELLATION,
     CURRENCY_INPUT: CURRENCY_INPUT,
@@ -410,8 +419,17 @@
     return {
       recipient: !!document.querySelector(SEL.RECIPIENT_INPUT),
       previousTransfer: !!queryVisible(SEL.STEP_PREVIOUS_TRANSFER),
+      deviceMismatch: !!queryVisible(SEL.STEP_DEVICE_MISMATCH),
+      riskOverview: isRiskOverviewPresent(),
+      policyRestriction: !!queryVisible(SEL.POLICY_RESTRICTION),
       holdModal: isHoldModalPresent()
     };
+  }
+
+  function isRiskOverviewPresent() {
+    if (!queryVisible(SEL.STEP_RISK_OVERVIEW)) return false;
+    if (queryVisible(SEL.RISK_START_CHALLENGE)) return true;
+    return !!queryVisible(SEL.RISK_CANCEL_TRANSFER);
   }
 
   // Precedence mirrors awaitRecipientOrPendingBlock, which this replaces at the
@@ -420,9 +438,14 @@
   function classifySendEntry(p) {
     if (p.recipient) return { entry: "deep-link" };
     if (p.previousTransfer) return { entry: "pending-transfer" };
+    if (p.deviceMismatch) return { entry: "device-mismatch" };
+    if (p.riskOverview) return { entry: "risk-overview" };
+    if (p.policyRestriction) return { entry: "policy-restriction" };
     if (p.holdModal) return { entry: "funds-not-available" };
     return null;
   }
+
+  var PENDING_TRANSFER_ENTRIES = ["pending-transfer", "device-mismatch", "risk-overview"];
 
   // The session loads /send, which mounts the recipient step directly. The
   // dashboard click-through is gone rather than kept as a fallback: it existed only
@@ -432,12 +455,16 @@
   // — so the fallback would hide the regression it was meant to survive.
   //
   // This fails loudly instead, naming the URL and the selector it waited for.
-  async function openSendModal() {
+  async function openSendModal(blockingComponentIds) {
     var entry = await pollUntil(function () {
       return classifySendEntry(probeSendEntry());
     }, 15000, "withdraw/send-step-not-mounted: " + SEND_URL + " " + SEL.RECIPIENT_INPUT);
+    if (entry.entry === "policy-restriction") {
+      bc("send-entry", entry.entry + ":" + blockingComponentIds.join(","));
+      throw accountActionRequiredError(blockingComponentIds);
+    }
     bc("send-entry", entry.entry);
-    if (entry.entry === "pending-transfer") throw pendingTransferError(readPendingTransfer());
+    if (PENDING_TRANSFER_ENTRIES.indexOf(entry.entry) !== -1) throw pendingTransferError(readPendingTransfer());
     if (entry.entry === "funds-not-available") throw fundsNotAvailableError();
   }
 
@@ -454,6 +481,14 @@
   // an English account. The reported shape is unchanged, with every value null.
   function readPendingTransfer() {
     return { amount: null, recipient: null, completeBefore: null };
+  }
+
+  function accountActionRequiredError(componentIds) {
+    var requirement = "unknown";
+    if (componentIds.length > 0) requirement = componentIds.join(",");
+    var e = new Error("withdraw/account-action-required: " + requirement);
+    e.zhAccountActionRequired = true;
+    return e;
   }
 
   function fundsNotAvailableError() {
@@ -475,10 +510,21 @@
     return window.__zhCoinbaseIdv || null;
   }
 
-  async function idvBlockedReasonForAction(action) {
+  async function readSendAuthorization() {
     var gate = idvGate();
     if (!gate) return null;
-    return await gate.blockedReasonForAction(action);
+    return await gate.readAuthorization("sends");
+  }
+
+  async function idvBlockedReasonForSend(authorization) {
+    var gate = idvGate();
+    if (!gate || !authorization) return null;
+    return await gate.blockedReasonForAuthorization("sends", authorization);
+  }
+
+  function blockingComponentIdsOf(authorization) {
+    if (!authorization) return [];
+    return authorization.componentIds;
   }
 
   async function idvBlockedReasonFromDom() {
@@ -1657,12 +1703,13 @@
       // Current phase, for the catch's diagnostic.
       var phase = "open-send-modal";
       try {
-        var idvReason = await idvBlockedReasonForAction("sends");
+        var sendAuthorization = await readSendAuthorization();
+        var idvReason = await idvBlockedReasonForSend(sendAuthorization);
         if (idvReason) throw idvBlockedError(idvReason);
         openSendGuard();
         var details = await runPreSubmit((async function () {
           phase = bc("open-send-modal");
-          await openSendModal();
+          await openSendModal(blockingComponentIdsOf(sendAuthorization));
           phase = bc("enter-recipient");
           await enterRecipient(params.address);
           await runSelectionPhase(params);
@@ -1703,6 +1750,9 @@
         }
         if (e && e.zhIdvBlocked) {
           return { state: "rejected", reason: e.zhIdvReason };
+        }
+        if (e && e.zhAccountActionRequired) {
+          return { state: "rejected", reason: "account_action_required" };
         }
         if (e && e.zhFundsNotAvailable) {
           return fundsNotAvailableRejection();
@@ -1755,6 +1805,7 @@
       recipientRow: recipientRow,
       probeSendEntry: probeSendEntry,
       classifySendEntry: classifySendEntry,
+      openSendModal: openSendModal,
       classifyPostConfirm: classifyPostConfirm,
       probePostConfirm: probePostConfirm,
       settlePostConfirm: settlePostConfirm,
