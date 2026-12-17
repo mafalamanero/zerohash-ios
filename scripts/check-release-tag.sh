@@ -21,6 +21,13 @@ if [ -n "$previous_tag" ]; then
   fi
 fi
 
+# The web SDK compares this constant to each integration's minimum iOS version.
+sdk_version=$(sed -n 's/.*static let version: String = "\(.*\)"/\1/p' Sources/ZerohashSDK/ZerohashSDK.swift)
+if [ "$sdk_version" != "$TAG_NAME" ]; then
+  echo "::error::ZerohashSDK.version is \"$sdk_version\" but the tag is $TAG_NAME. Set the constant to $TAG_NAME on main, then tag that commit."
+  exit 1
+fi
+
 if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
   echo "::error::Tag $TAG_NAME points to a commit that is not on main."
   exit 1
